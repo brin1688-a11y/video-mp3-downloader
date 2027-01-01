@@ -1,7 +1,10 @@
 # Borin Downloader
 
 A small Windows desktop app that downloads videos as **MP3** (audio) or **MP4** (video) from
-**YouTube, Facebook, TikTok, Douyin and Bilibili**.
+**YouTube, Facebook, TikTok, Douyin, Bilibili, Instagram, X, SoundCloud, Twitch, Pinterest, Dailymotion**
+and [1000+ other sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+
+Not possible: videos that need a login (such as Reddit right now) or are DRM-protected (full Netflix shows, Spotify).
 
 - Paste many links at once (one per line); up to 3 download at the same time
 - MP3: 192 / 256 / 320 kbps · MP4: Best / 1080p / 720p / 480p
@@ -10,7 +13,7 @@ A small Windows desktop app that downloads videos as **MP3** (audio) or **MP4** 
 
 ## Install (for users)
 
-1. Open the **[Releases](../../releases/latest)** page and download `BorinDownloader-Setup-1.4.0.exe`
+1. Open the **[Releases](../../releases/latest)** page and download `BorinDownloader-Setup-1.5.0.exe`
 2. Run it and follow the steps. No admin rights needed.
 3. Open **Borin Downloader** from the Start menu or desktop.
 
@@ -21,7 +24,7 @@ FFmpeg and everything else is included. Douyin uses Microsoft Edge, which comes 
 
 ## ដំឡើង (Khmer)
 
-1. ចូល **Releases** ហើយទាញយក `BorinDownloader-Setup-1.4.0.exe`
+1. ចូល **Releases** ហើយទាញយក `BorinDownloader-Setup-1.5.0.exe`
 2. ចុចពីរដង ហើយចុច Next រហូតដល់ចប់
 3. បើក **Borin Downloader** ពី Start menu ឬ Desktop
 

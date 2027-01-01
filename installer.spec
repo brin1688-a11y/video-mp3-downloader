@@ -27,6 +27,8 @@ for pkg in ("customtkinter", "curl_cffi"):
 # yt-dlp: all extractors + the YouTube JS challenge solver files (.js data)
 datas += collect_data_files("yt_dlp")
 hiddenimports += collect_submodules("yt_dlp")
+datas += collect_data_files("yt_dlp_ejs")
+hiddenimports += collect_submodules("yt_dlp_ejs")
 
 # Playwright driver (drives the installed Microsoft Edge for Douyin)
 datas += collect_data_files("playwright", include_py_files=False)

@@ -1,6 +1,6 @@
 """
 Borin Downloader - Desktop Application
-Supports YouTube, Facebook, TikTok, Douyin & Bilibili (MP3 audio or MP4 video)
+Downloads MP3 audio or MP4 video from any site yt-dlp supports, plus Douyin
 Built with CustomTkinter & yt-dlp
 Modern Minimalist Dark / Light Flat Design
 """
@@ -12,6 +12,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 import json
 import webbrowser
 import math
@@ -43,30 +44,42 @@ if yt_dlp is not None:
             info["clean_name"] = file_label(track, artist)
             return [], info
 
+    class SafeThumbnailConvertor(yt_dlp.postprocessor.FFmpegThumbnailsConvertorPP):
+        """Converts the thumbnail to JPG; a broken image must not fail the download."""
+        covers = ()
+
+        def run(self, info):
+            try:
+                return super().run(info)
+            except yt_dlp.utils.PostProcessingError:
+                return [], info
+            finally:
+                self.covers = [*self.covers, *(t.get("filepath") for t in info.get("thumbnails") or [])]
+
+    class SafeEmbedThumbnail(yt_dlp.postprocessor.EmbedThumbnailPP):
+        """Embeds the cover art; if that fails, keeps the finished file without a cover."""
+
+        def run(self, info):
+            try:
+                return super().run(info)
+            except yt_dlp.utils.PostProcessingError:
+                leftovers = [t.get("filepath") for t in info.get("thumbnails") or []]
+                leftovers.append(yt_dlp.utils.prepend_extension(info["filepath"], "temp"))
+                for path in filter(None, leftovers):
+                    Path(path).unlink(missing_ok=True)
+                return [], info
+
 # -----------------------------------------------------------------------------
 # Configuration & Theme Constants
 # -----------------------------------------------------------------------------
 APP_TITLE = "Borin Downloader"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 WINDOW_WIDTH = 440
 WINDOW_HEIGHT = 590
 MAX_PARALLEL = 3                 # Links downloaded at the same time
 
 AUDIO_QUALITIES = ["192 kbps", "256 kbps", "320 kbps"]
 VIDEO_QUALITIES = ["Best", "1080p", "720p", "480p"]
-
-# Supported sites (yt-dlp handles the actual extraction)
-SUPPORTED_URL_PATTERNS = [
-    r"^https?://(www\.|m\.|music\.)?youtube\.com/",
-    r"^https?://youtu\.be/",
-    r"^https?://(www\.|m\.|web\.|mbasic\.)?facebook\.com/",
-    r"^https?://fb\.watch/",
-    r"^https?://(www\.|m\.|vm\.|vt\.)?tiktok\.com/",
-    r"^https?://(www\.|m\.)?bilibili\.com/",
-    r"^https?://(www\.)?bilibili\.tv/",
-    r"^https?://b23\.tv/",
-    *douyin.DOUYIN_URL_PATTERNS,
-]
 
 # Colors (Emerald accent on Zinc) — (light, dark) pairs
 ACCENT_COLOR = "#10B981"         # Emerald Green
@@ -88,35 +101,58 @@ STATUS_SUCCESS = "#10B981"       # Emerald
 STATUS_ERROR = "#EF4444"         # Rose 500
 STATUS_WARN = "#F59E0B"          # Amber 500
 
-# Platform names, brand colors and the domains used to detect them
+# Known platforms: name, brand color, domains. Only used for labels and colors;
+# links from any other site are accepted too and labelled with their domain.
 PLATFORMS = [
     ("YouTube", "#FF0033", ("youtube.com", "youtu.be")),
     ("Facebook", "#1877F2", ("facebook.com", "fb.watch")),
     ("TikTok", "#00C2CB", ("tiktok.com",)),
-    ("Douyin", "#FE2C55", ("douyin.com",)),
+    ("Douyin", "#FE2C55", ("douyin.com", "iesdouyin.com")),
     ("Bilibili", "#00A1D6", ("bilibili.com", "bilibili.tv", "b23.tv")),
+    ("Instagram", "#E1306C", ("instagram.com",)),
+    ("X", "#1D9BF0", ("x.com", "twitter.com", "t.co")),
+    ("Reddit", "#FF4500", ("reddit.com", "redd.it")),
+    ("Vimeo", "#1AB7EA", ("vimeo.com",)),
+    ("Dailymotion", "#0A84FF", ("dailymotion.com", "dai.ly")),
+    ("Twitch", "#9146FF", ("twitch.tv",)),
+    ("SoundCloud", "#FF5500", ("soundcloud.com",)),
+    ("Pinterest", "#E60023", ("pinterest.com", "pin.it")),
 ]
 PLATFORM_COLORS = {name: color for name, color, _ in PLATFORMS}
 
 
+def link_host(url: str) -> str:
+    """'https://www.Example.com/x' -> 'example.com'. Empty if it is not a web link."""
+    try:
+        parts = urlsplit(url.strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https") or "." not in host:
+        return ""
+    return host.removeprefix("www.")
+
+
 def detect_platform(url: str) -> str:
-    low = url.lower()
+    host = link_host(url)
     for name, _, domains in PLATFORMS:
-        if any(d in low for d in domains):
+        if any(host == d or host.endswith("." + d) for d in domains):
             return name
-    return "Link"
+    return shorten(host, 22) or "Link"
+
+
+def vimeo_player_url(url: str) -> str | None:
+    """vimeo.com/ID or vimeo.com/ID/HASH -> the public embed player address."""
+    m = re.match(r"https?://(?:www\.)?vimeo\.com/(\d+)(?:/([0-9a-f]+))?/?(?:[?#].*)?$", url.strip())
+    if not m:
+        return None
+    return f"https://player.vimeo.com/video/{m[1]}" + (f"?h={m[2]}" if m[2] else "")
 
 
 def shorten(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
-
-# Embed the video thumbnail as cover art (converted to JPG so every player shows it)
-THUMBNAIL_POSTPROCESSORS = [
-    {"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"},
-    {"key": "EmbedThumbnail", "already_have_thumbnail": False},
-]
 
 # YouTube clients that still work when the default one is blocked as a "bot"
 YOUTUBE_FALLBACK_CLIENTS = ["web_safari", "mweb"]
@@ -125,6 +161,30 @@ YOUTUBE_FALLBACK_CLIENTS = ["web_safari", "mweb"]
 def is_youtube_block(error_text: str) -> bool:
     low = error_text.lower()
     return "not a bot" in low or "429" in low or "too many requests" in low
+
+
+def friendly_error(raw_err: str) -> str:
+    """Turns a yt-dlp error into one short line for the download list."""
+    low = raw_err.lower()
+    if "drm" in low:
+        return "This site's videos are DRM-protected and can't be downloaded."
+    if "unable to obtain file audio codec" in low:
+        return "This video has no sound. Choose MP4 instead."
+    if "requested format is not available" in low or "no video formats" in low:
+        return "No video found here. If it is audio only, choose MP3."
+    if "ffmpeg not found" in low or "ffprobe and ffmpeg not found" in low:
+        return "FFmpeg is required. Please install FFmpeg."
+    if is_youtube_block(low):
+        return "The site is blocking this network right now. Try again later."
+    if any(w in low for w in ("sign in", "login", "log in", "logged-in", "cookies", "registered users")):
+        return "This site needs you to log in, so the app can't get it."
+    if "not available in your" in low or "geo-restrict" in low or "geo restrict" in low:
+        return "This video is not available in your country."
+    if "private" in low or "video unavailable" in low or "is unavailable" in low or "http error 404" in low:
+        return "Video is private, deleted or unavailable."
+    if "unsupported url" in low:
+        return "No downloadable video found on this page."
+    return f"Download failed: {raw_err[:60]}..."
 
 
 def is_permanent_error(error_text: str) -> bool:
@@ -457,7 +517,7 @@ class YouTubeMP3Downloader(ctk.CTk):
         )
         self.title_label.pack(anchor="w")
         ctk.CTkLabel(
-            title_box, text="  ·  ".join(p[0] for p in PLATFORMS), text_color=MUTED,
+            title_box, text="YouTube · Facebook · TikTok · 1000+ sites", text_color=MUTED,
             font=ctk.CTkFont(size=10), height=14, anchor="w"
         ).pack(anchor="w")
 
@@ -798,13 +858,13 @@ class YouTubeMP3Downloader(ctk.CTk):
 
         counts = {}
         for url in urls:
-            name = detect_platform(url) if self.validate_url(url) else "Unsupported"
+            name = detect_platform(url) if self.validate_url(url) else "Not a link"
             counts[name] = counts.get(name, 0) + 1
         items = list(counts.items())
         if len(items) > 3:
             items = items[:2] + [(f"+{len(counts) - 2} more", None)]
         for name, count in items:
-            color = PLATFORM_COLORS.get(name, MUTED if name.startswith("+") else STATUS_ERROR)
+            color = PLATFORM_COLORS.get(name, STATUS_ERROR if name == "Not a link" else MUTED)
             ctk.CTkLabel(
                 self.chips_frame, text=f"● {name} {count}" if count else name, height=22, corner_radius=11,
                 fg_color=CHIP, text_color=color, font=ctk.CTkFont(size=10, weight="bold")
@@ -1069,8 +1129,8 @@ class YouTubeMP3Downloader(ctk.CTk):
     # Core Download Workflow (Multi-threaded)
     # -------------------------------------------------------------------------
     def validate_url(self, url: str) -> bool:
-        """Checks the link is from a supported site (YouTube, Facebook, TikTok)."""
-        return any(re.search(pat, url.strip(), re.IGNORECASE) for pat in SUPPORTED_URL_PATTERNS)
+        """Checks the text is a web link. yt-dlp decides whether the site works."""
+        return bool(link_host(url))
 
     def get_urls(self) -> list[str]:
         """Returns the unique, non-empty links from the link box (one per line)."""
@@ -1105,7 +1165,7 @@ class YouTubeMP3Downloader(ctk.CTk):
 
         invalid = [u for u in urls if not self.validate_url(u)]
         if invalid:
-            self.update_status(f"Unsupported link: {invalid[0][:40]}", STATUS_ERROR)
+            self.update_status(f"Not a web link: {invalid[0][:40]}", STATUS_ERROR)
             self.shake_links()
             return
 
@@ -1220,6 +1280,8 @@ class YouTubeMP3Downloader(ctk.CTk):
             "no_warnings": True,
             "noprogress": True,
             "color": {"stdout": "no_color", "stderr": "no_color"},
+            # Look like a real browser on sites without their own yt-dlp extractor
+            "extractor_args": {"generic": {"impersonate": [""]}},
         }
 
         if mode == "MP4":
@@ -1227,14 +1289,16 @@ class YouTubeMP3Downloader(ctk.CTk):
             ydl_opts["format"] = (
                 f"bv*{height}[ext=mp4]+ba[ext=m4a]/"
                 f"bv*{height}+ba/"
-                f"b{height}[ext=mp4]/b{height}/b"
+                f"b{height}[ext=mp4]/b{height}/b/"
+                f"bv*{height}/bv*"
             )
             ydl_opts["merge_output_format"] = "mp4"
             ydl_opts["postprocessors"] = [
                 {"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"},
                 {"key": "FFmpegMetadata", "add_metadata": True},
-                *THUMBNAIL_POSTPROCESSORS,
             ]
+            # At the same resolution prefer H.264 + AAC, which every player can open
+            ydl_opts["format_sort"] = ["res", "fps", "vcodec:h264", "acodec:aac"]
         else:
             ydl_opts["format"] = "bestaudio/best"
             ydl_opts["postprocessors"] = [
@@ -1244,10 +1308,10 @@ class YouTubeMP3Downloader(ctk.CTk):
                     "preferredquality": quality.replace(" kbps", ""),
                 },
                 {"key": "FFmpegMetadata", "add_metadata": True},   # title + artist (channel)
-                *THUMBNAIL_POSTPROCESSORS,                         # cover art
             ]
         # Download the thumbnail so it can be embedded as cover art, then delete the file
         ydl_opts["writethumbnail"] = True
+        ydl_opts["allow_playlist_files"] = False     # no stray cover file for the page / playlist itself
 
         # If custom FFmpeg path found, pass it directly
         if self.ffmpeg_path:
@@ -1264,33 +1328,26 @@ class YouTubeMP3Downloader(ctk.CTk):
                 try:
                     info = self._run_ytdlp(url, ydl_opts)
                 except yt_dlp.utils.DownloadError as e:
+                    # Vimeo pages ask for a login, but public videos still open in its embed player
+                    player_url = vimeo_player_url(url)
+                    if player_url:
+                        info = self._run_ytdlp(player_url, ydl_opts)
                     # YouTube sometimes flags a home IP as a "bot" / rate-limits it (HTTP 429).
                     # The Safari and mobile-web clients usually still work, so retry once with them.
                     # (It can show up as "not a bot", HTTP 429, or HTTP 403 on the video data.)
-                    if detect_platform(url) != "YouTube" or is_permanent_error(str(e)):
+                    elif detect_platform(url) == "YouTube" and not is_permanent_error(str(e)):
+                        job.update(fraction=0.0, msg="YouTube busy · retrying another way…")
+                        ydl_opts["extractor_args"]["youtube"] = {"player_client": YOUTUBE_FALLBACK_CLIENTS}
+                        info = self._run_ytdlp(url, ydl_opts)
+                    else:
                         raise
-                    job.update(fraction=0.0, msg="YouTube busy · retrying another way…")
-                    ydl_opts["extractor_args"] = {"youtube": {"player_client": YOUTUBE_FALLBACK_CLIENTS}}
-                    info = self._run_ytdlp(url, ydl_opts)
                 if info:
                     job["title"] = info.get("clean_name") or info.get("title") or "Video"
         except douyin.DouyinError as e:
             error_msg = str(e)
         except yt_dlp.utils.DownloadError as e:
             raw_err = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
-            low = raw_err.lower()
-            if "ffmpeg" in low:
-                error_msg = "FFmpeg is required. Please install FFmpeg."
-            elif "private" in low or "unavailable" in low:
-                error_msg = "Video is private or unavailable."
-            elif is_youtube_block(low):
-                error_msg = "YouTube is blocking this network right now. Try again later."
-            elif "sign in" in low or "login" in low or "log in" in low:
-                error_msg = "This video requires login (age/private restricted)."
-            elif "unsupported url" in low:
-                error_msg = "This link is not a video page."
-            else:
-                error_msg = f"Download failed: {raw_err[:60]}..."
+            error_msg = friendly_error(raw_err)
         except Exception as e:
             error_msg = f"Error: {str(e)[:60]}"
 
@@ -1304,7 +1361,16 @@ class YouTubeMP3Downloader(ctk.CTk):
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             if clean_tags:
                 ydl.add_post_processor(CleanMusicTags(), when="pre_process")
-            return ydl.extract_info(url, download=True)
+            # Cover art: added after the tags / MP3 steps so it is embedded last
+            convertor = SafeThumbnailConvertor(ydl, format="jpg")
+            ydl.add_post_processor(convertor, when="before_dl")
+            ydl.add_post_processor(SafeEmbedThumbnail(ydl), when="post_process")
+            try:
+                return ydl.extract_info(url, download=True)
+            except Exception:
+                for path in filter(None, convertor.covers):   # no orphan images after a failure
+                    Path(path).unlink(missing_ok=True)
+                raise
 
     def _on_all_complete(self):
         """Invoked on UI thread after every link finished or errored."""
@@ -1346,7 +1412,32 @@ class YouTubeMP3Downloader(ctk.CTk):
 # -----------------------------------------------------------------------------
 # Entry Point
 # -----------------------------------------------------------------------------
+def self_test(mode: str, out_dir: str, urls: list[str]):
+    """BorinDownloader.exe --self-test MP3|MP4 FOLDER URL...  (checks a build; writes result.json)"""
+    app = YouTubeMP3Downloader()
+    app.withdraw()
+    app.download_dir = Path(out_dir)
+    app.mode_menu.set(mode)
+    app.on_mode_change(mode)
+    app.url_box.insert("1.0", "\n".join(urls))
+    app.start_download()
+
+    def finish():
+        if app.is_downloading:
+            app.after(300, finish)
+            return
+        result = [{k: j[k] for k in ("url", "phase", "title", "error")} for j in app.jobs]
+        (app.download_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        app.destroy()
+
+    app.after(300, finish)
+    app.mainloop()
+
+
 def main():
+    if len(sys.argv) > 4 and sys.argv[1] == "--self-test":
+        self_test(sys.argv[2], sys.argv[3], sys.argv[4:])
+        return
     app = YouTubeMP3Downloader()
     app.mainloop()
 
