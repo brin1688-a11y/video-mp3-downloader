@@ -2,7 +2,7 @@
 ; Build with build_installer.bat (runs PyInstaller first, then this script)
 
 #define AppName "Borin Downloader"
-#define AppVersion "1.5.0"
+#define AppVersion "1.5.1"
 #define AppExe "BorinDownloader.exe"
 
 [Setup]

@@ -73,7 +73,7 @@ if yt_dlp is not None:
 # Configuration & Theme Constants
 # -----------------------------------------------------------------------------
 APP_TITLE = "Borin Downloader"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 WINDOW_WIDTH = 440
 WINDOW_HEIGHT = 590
 MAX_PARALLEL = 3                 # Links downloaded at the same time
@@ -154,8 +154,22 @@ def shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-# YouTube clients that still work when the default one is blocked as a "bot"
-YOUTUBE_FALLBACK_CLIENTS = ["web_safari", "mweb"]
+# When YouTube flags a network as a "bot", its default client fails and some others only
+# offer 360p. Asking several clients at once lets yt-dlp pick the best quality of them all.
+YOUTUBE_CLIENTS = ["default", "web_embedded", "web_safari", "mweb"]
+YOUTUBE_FALLBACK_CLIENTS = ["web_embedded", "web_safari", "mweb"]
+
+
+def resolution_label(info: dict) -> str:
+    """'1080p' for what was really downloaded (short side, so vertical videos read right)."""
+    if info.get("entries"):
+        info = next((e for e in info["entries"] if e), {})
+    got = (info.get("requested_downloads") or [info])[0]
+    short_side = min(got.get("width") or 0, got.get("height") or 0) or got.get("height") or 0
+    for standard in (2160, 1440, 1080, 720, 480, 360, 240):
+        if standard * 0.97 <= short_side <= standard * 1.03:      # 1074 -> 1080p
+            return f"{standard}p"
+    return f"{short_side}p" if short_side else ""
 
 
 def is_youtube_block(error_text: str) -> bool:
@@ -517,7 +531,7 @@ class YouTubeMP3Downloader(ctk.CTk):
         )
         self.title_label.pack(anchor="w")
         ctk.CTkLabel(
-            title_box, text="YouTube · Facebook · TikTok · 1000+ sites", text_color=MUTED,
+            title_box, text=f"YouTube · Facebook · TikTok · 1000+ sites · v{APP_VERSION}", text_color=MUTED,
             font=ctk.CTkFont(size=10), height=14, anchor="w"
         ).pack(anchor="w")
 
@@ -1110,7 +1124,8 @@ class YouTubeMP3Downloader(ctk.CTk):
                 fade(row["frame"], CHIP, start=blend(mode_color(CHIP), tint, 0.35), steps=30, ms=25)
             if phase == "done":
                 row["state"].configure(text="✓ Saved", text_color=STATUS_SUCCESS)
-                row["detail"].configure(text=f"{row['name']} · saved as {self.mode_at_start}")
+                row["detail"].configure(text=" · ".join(filter(None, (
+                    row["name"], f"saved as {self.mode_at_start}", job.get("resolution")))))
                 row["bar"].set(1.0)
                 row["bar"].configure(progress_color=STATUS_SUCCESS)
             elif phase == "failed":
@@ -1281,24 +1296,25 @@ class YouTubeMP3Downloader(ctk.CTk):
             "noprogress": True,
             "color": {"stdout": "no_color", "stderr": "no_color"},
             # Look like a real browser on sites without their own yt-dlp extractor
-            "extractor_args": {"generic": {"impersonate": [""]}},
+            "extractor_args": {
+                "generic": {"impersonate": [""]},
+                "youtube": {"player_client": YOUTUBE_CLIENTS},
+            },
+            # Downloading again replaces the old file (e.g. to get a better quality)
+            "overwrites": True,
         }
 
         if mode == "MP4":
-            height = "" if quality == "Best" else f"[height<={quality.rstrip('p')}]"
-            ydl_opts["format"] = (
-                f"bv*{height}[ext=mp4]+ba[ext=m4a]/"
-                f"bv*{height}+ba/"
-                f"b{height}[ext=mp4]/b{height}/b/"
-                f"bv*{height}/bv*"
-            )
+            ydl_opts["format"] = "bv*+ba/b/bv*"
+            # "res" is the short side, so 1080p also means 1080p for vertical videos.
+            # At the same resolution prefer H.264 + AAC, which every player can open.
+            res = "res" if quality == "Best" else f"res:{quality.rstrip('p')}"
+            ydl_opts["format_sort"] = [res, "fps", "vcodec:h264", "acodec:aac"]
             ydl_opts["merge_output_format"] = "mp4"
             ydl_opts["postprocessors"] = [
                 {"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"},
                 {"key": "FFmpegMetadata", "add_metadata": True},
             ]
-            # At the same resolution prefer H.264 + AAC, which every player can open
-            ydl_opts["format_sort"] = ["res", "fps", "vcodec:h264", "acodec:aac"]
         else:
             ydl_opts["format"] = "bestaudio/best"
             ydl_opts["postprocessors"] = [
@@ -1343,6 +1359,8 @@ class YouTubeMP3Downloader(ctk.CTk):
                         raise
                 if info:
                     job["title"] = info.get("clean_name") or info.get("title") or "Video"
+                    if mode == "MP4":
+                        job["resolution"] = resolution_label(info)
         except douyin.DouyinError as e:
             error_msg = str(e)
         except yt_dlp.utils.DownloadError as e:
@@ -1426,7 +1444,8 @@ def self_test(mode: str, out_dir: str, urls: list[str]):
         if app.is_downloading:
             app.after(300, finish)
             return
-        result = [{k: j[k] for k in ("url", "phase", "title", "error")} for j in app.jobs]
+        result = [{k: j[k] for k in ("url", "phase", "title", "error")}
+                  | {"resolution": j.get("resolution")} for j in app.jobs]
         (app.download_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
         app.destroy()
 

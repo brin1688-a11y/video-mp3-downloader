@@ -13,7 +13,7 @@ Not possible: videos that need a login (such as Reddit right now) or are DRM-pro
 
 ## Install (for users)
 
-1. Open the **[Releases](../../releases/latest)** page and download `BorinDownloader-Setup-1.5.0.exe`
+1. Open the **[Releases](../../releases/latest)** page and download `BorinDownloader-Setup-1.5.1.exe`
 2. Run it and follow the steps. No admin rights needed.
 3. Open **Borin Downloader** from the Start menu or desktop.
 
@@ -24,7 +24,7 @@ FFmpeg and everything else is included. Douyin uses Microsoft Edge, which comes 
 
 ## ដំឡើង (Khmer)
 
-1. ចូល **Releases** ហើយទាញយក `BorinDownloader-Setup-1.5.0.exe`
+1. ចូល **Releases** ហើយទាញយក `BorinDownloader-Setup-1.5.1.exe`
 2. ចុចពីរដង ហើយចុច Next រហូតដល់ចប់
 3. បើក **Borin Downloader** ពី Start menu ឬ Desktop
 
